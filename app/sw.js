@@ -1,5 +1,5 @@
 // Offline support: serve the app from cache, refresh the cache in the background.
-const CACHE = "bp-log-v1";
+const CACHE = "bp-log-v2";
 const SHELL = [
   "./", "index.html", "styles.css", "manifest.webmanifest", "layout.json", "model/weights.json",
   "js/app.js", "js/camera.js", "js/cnn.js", "js/db.js", "js/preprocess.js", "js/reader.js", "js/zip.js",

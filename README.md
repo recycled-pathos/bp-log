@@ -24,6 +24,17 @@ training/
   preview.py         contact sheet of model inputs, for eyeballing
 ```
 
+## Collecting training photos: training sessions
+
+The X7 Smart's memory buttons (◁ ▷) don't change the big main reading. They change the small **history display**
+on the left. So the layout also has `prior_*` slots for the history digits. They're used only for training, and
+they give the model digit variety.
+
+1. In the app, open ⚙︎ → turn on **Training session**.
+2. Photograph the screen, type or check the small history values, then tap **Save & next**. Press ◁ on the monitor and repeat.
+   The main reading is carried over from the previous photo, so you only type it once.
+3. Training-session photos are kept out of your log and CSV export.
+
 ## Retraining with your own photos
 
 1. In the app, open ⚙︎ → **Export photos + labels (.zip)**.
@@ -37,6 +48,11 @@ training/
 4. Redeploy the `app/` folder. The new `model/weights.json` is picked up on the next launch.
 
 `train.py` holds back 20% of your photos and reports how many it reads perfectly.
+`python train.py --eval` re-checks the last trained model on every labelled photo.
+
+Raw phone photos (not taken in the app) can be used too. `match_display.py` finds the screen in each photo by
+feature-matching against a straightened reference (`.cache/reference.png`). Its corners then go in the
+`corners` column of a `labels.csv` (see `data.py`).
 
 **Tip:** the monitor's memory button recalls past readings, so one sitting can give many differently-numbered photos.
 Vary the lighting and angle.

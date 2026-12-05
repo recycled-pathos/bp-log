@@ -18,6 +18,10 @@
       <button id="btn-settings" class="icon-btn" aria-label="Settings">⚙︎</button>
     </header>
     <main class="scroll">
+      <div id="training-banner" class="banner" hidden>
+        <span>Training session: photos are kept for training, not added to your log.</span>
+        <button id="btn-training-off" class="pill">Stop</button>
+      </div>
       <div id="summary" class="summary"></div>
       <div class="month-nav">
         <button id="btn-prev" class="icon-btn" aria-label="Previous month">‹</button>
@@ -60,6 +64,12 @@
           <input id="in-dia" type="number" inputmode="numeric" min="20" max="200" required></label>
         <label>Pulse <span class="unit">/min</span>
           <input id="in-pulse" type="number" inputmode="numeric" min="20" max="250"></label>
+        <fieldset id="prior-fields" class="prior" hidden>
+          <legend>History display (small digits, left)</legend>
+          <label>Systolic<input id="in-prior_sys" type="number" inputmode="numeric"></label>
+          <label>Diastolic<input id="in-prior_dia" type="number" inputmode="numeric"></label>
+          <label>Pulse<input id="in-prior_pulse" type="number" inputmode="numeric"></label>
+        </fieldset>
         <label class="wide">Time
           <input id="in-time" type="datetime-local" required></label>
         <label class="wide">Note
@@ -68,7 +78,8 @@
         <div class="form-actions">
           <button type="button" id="btn-retake" class="pill">Retake</button>
           <button type="button" id="btn-delete" class="pill danger" hidden>Delete</button>
-          <button type="submit" class="pill primary">Save</button>
+          <button type="submit" id="btn-save" class="pill primary">Save</button>
+          <button type="button" id="btn-save-next" class="pill primary" hidden>Save &amp; next</button>
         </div>
       </form>
     </main>
@@ -88,9 +99,19 @@
         <button id="btn-export-csv" class="pill primary">Export readings (CSV)</button>
       </div>
       <div class="card">
+        <h3>Training session</h3>
+        <p class="muted">Photograph the monitor many times while flicking through its memory with ◁ ▷.
+          You only type the small history values; the main reading is carried over. These photos teach the
+          digit model and never appear in your log.</p>
+        <label class="switch"><input type="checkbox" id="training-toggle"> Training session on</label>
+      </div>
+      <div class="card">
         <h3>Training data</h3>
         <p id="training-info" class="muted"></p>
-        <button id="btn-export-train" class="pill">Export photos + labels (.zip)</button>
+        <div class="row">
+          <button id="btn-export-train" class="pill">Export photos + labels (.zip)</button>
+          <button id="btn-delete-train" class="pill danger">Delete training-session photos</button>
+        </div>
       </div>
       <div class="card">
         <h3>Digit model</h3>

@@ -13,7 +13,24 @@ const state = {
   selectedDay: dayKey(new Date()),
   guideRect: null,
   draft: null, // reading being confirmed/edited
+  log: [], // readings excluding training-session photos
+  training: localStorage.getItem("bp-training") === "1",
 };
+const MAIN = ["sys", "dia", "pulse"];
+const PRIOR = ["prior_sys", "prior_dia", "prior_pulse"];
+
+/** Layout restricted to what should be shown/read right now (history slots only in training sessions). */
+function activeLayout(training = state.training) {
+  const fields = Object.fromEntries(Object.entries(state.layout.fields).filter(([, d]) => training || !d.train_only));
+  return { ...state.layout, fields };
+}
+
+function setTraining(on) {
+  state.training = on;
+  localStorage.setItem("bp-training", on ? "1" : "0");
+  $("training-toggle").checked = on;
+  $("training-banner").hidden = !on;
+}
 
 // ---------- helpers ----------
 function startOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
@@ -56,6 +73,7 @@ async function shareOrDownload(blob, filename) {
 // ---------- log view ----------
 async function refresh() {
   state.readings = await allReadings();
+  state.log = state.readings.filter((r) => !r.training);
   renderSummary();
   renderCalendar();
   renderDay();
@@ -63,7 +81,7 @@ async function refresh() {
 
 function renderSummary() {
   const el = $("summary");
-  const r = state.readings;
+  const r = state.log;
   if (!r.length) {
     el.innerHTML = `<div class="stat" style="grid-column:1/-1"><div class="label">No readings yet</div>
       <div class="sub">Tap “New reading” and photograph your monitor's screen.</div></div>`;
@@ -85,7 +103,7 @@ function renderCalendar() {
   const m = state.month;
   $("month-title").textContent = monthFmt.format(m);
   const byDay = {};
-  for (const r of state.readings) (byDay[dayKey(new Date(r.takenAt))] ??= []).push(r);
+  for (const r of state.log) (byDay[dayKey(new Date(r.takenAt))] ??= []).push(r);
 
   const cal = $("calendar");
   cal.replaceChildren();
@@ -122,7 +140,7 @@ function renderDay() {
   $("day-title").textContent = dayFmt.format(new Date(y, mo - 1, d));
   const list = $("day-list");
   list.replaceChildren();
-  const rs = state.readings.filter((r) => dayKey(new Date(r.takenAt)) === state.selectedDay);
+  const rs = state.log.filter((r) => dayKey(new Date(r.takenAt)) === state.selectedDay);
   if (!rs.length) {
     list.innerHTML = `<li class="empty">No readings this day</li>`;
     return;
@@ -155,10 +173,12 @@ async function openCamera() {
   const video = $("video");
   try {
     await startCamera(video);
-    state.guideRect = layoutGuide($("view-camera"), $("guide"), $("guide-slots"), state.layout);
-    $("camera-hint").textContent = state.model
-      ? "Fit the monitor's screen inside the frame, digits in the boxes"
-      : "Fit the screen in the frame (digit model not loaded: you'll type the values)";
+    state.guideRect = layoutGuide($("view-camera"), $("guide"), $("guide-slots"), activeLayout());
+    $("camera-hint").textContent = !state.model
+      ? "Fit the screen in the frame (digit model not loaded: you'll type the values)"
+      : state.training
+        ? "Training: fit the screen's edges to the frame"
+        : "Fit the screen's edges to the frame, digits in the boxes";
   } catch (e) {
     stopCamera(video);
     toast(`Camera unavailable: ${e.message}`);
@@ -179,14 +199,15 @@ async function capture() {
   if (state.model) {
     const data = canvas.getContext("2d").getImageData(0, 0, width, height);
     const t = performance.now();
-    predicted = readDisplay(data, state.layout, state.model);
+    predicted = readDisplay(data, activeLayout(), state.model);
     predicted.ms = Math.round(performance.now() - t);
   }
-  openConfirm({ takenAt: Date.now(), image, predicted, createdAt: Date.now() }, canvas);
+  const now = Date.now();
+  openConfirm({ takenAt: now, image, predicted, createdAt: now, training: state.training || undefined }, canvas);
 }
 
 // ---------- confirm / edit ----------
-function drawCrop(canvas, predicted) {
+function drawCrop(canvas, predicted, layout) {
   const out = $("crop-canvas");
   if (!canvas) { out.hidden = true; return; }
   out.hidden = false;
@@ -194,9 +215,9 @@ function drawCrop(canvas, predicted) {
   out.height = canvas.height;
   const ctx = out.getContext("2d");
   ctx.drawImage(canvas, 0, 0);
-  if (!state.layout) return;
+  if (!layout) return;
   ctx.lineWidth = 2;
-  for (const [field, def] of Object.entries(state.layout.fields)) {
+  for (const [field, def] of Object.entries(layout.fields)) {
     def.slots.forEach(([x, y, w, h], i) => {
       const d = predicted?.[field]?.digits[i];
       ctx.strokeStyle = !d ? "rgba(255,255,255,.7)" : d.p < UNSURE ? "#f0a020" : "#2fbf71";
@@ -214,37 +235,48 @@ async function blobToCanvas(blob) {
   return c;
 }
 
+function lastTrainingMain() {
+  try { return JSON.parse(localStorage.getItem("bp-training-main")) || null; } catch { return null; }
+}
+
 function openConfirm(draft, canvas = null) {
   state.draft = draft;
   const p = draft.predicted;
   const isEdit = draft.id != null;
-  $("confirm-title").textContent = isEdit ? "Edit reading" : "Check reading";
+  const training = !!draft.training;
+  $("confirm-title").textContent = isEdit ? (training ? "Edit training photo" : "Edit reading") : training ? "Training photo" : "Check reading";
   $("btn-delete").hidden = !isEdit;
   $("btn-retake").hidden = isEdit;
-  drawCrop(canvas, isEdit ? null : p);
+  $("btn-save-next").hidden = !training || isEdit;
+  $("prior-fields").hidden = !training;
+  drawCrop(canvas, isEdit ? null : p, state.layout && activeLayout(training));
 
-  const set = (id, field) => {
-    const input = $(id);
-    const v = isEdit ? draft[field] : p?.[field]?.value;
+  // In a training session the main reading doesn't change between photos: carry it over.
+  const carried = training && !isEdit ? lastTrainingMain() : null;
+  const unsure = [];
+  const set = (field) => {
+    const input = $(`in-${field}`);
+    let v;
+    if (isEdit) v = field.startsWith("prior_") ? draft.prior?.[field.slice(6)] : draft[field];
+    else v = carried?.[field] ?? p?.[field]?.value;
     input.value = v ?? "";
-    input.classList.toggle("unsure", !isEdit && !!p && (v == null || p[field].confidence < UNSURE));
+    const flag = !isEdit && !!p && !carried?.[field] && (v == null || p[field].confidence < UNSURE);
+    input.classList.toggle("unsure", flag);
+    if (flag) unsure.push(field);
   };
-  set("in-sys", "sys");
-  set("in-dia", "dia");
-  set("in-pulse", "pulse");
+  MAIN.forEach(set);
+  if (training) PRIOR.forEach(set);
   $("in-time").value = toLocalInput(draft.takenAt);
   $("in-note").value = draft.note ?? "";
 
   if (isEdit) $("read-status").textContent = "";
   else if (p) {
-    const unsure = ["sys", "dia", "pulse"].filter((f) => p[f].value == null || p[f].confidence < UNSURE);
-    $("read-status").textContent = unsure.length
-      ? `Read in ${p.ms} ms. Please check the highlighted value${unsure.length > 1 ? "s" : ""}.`
-      : `Read in ${p.ms} ms. Check it matches the screen.`;
+    $("read-status").textContent = (carried ? "Main reading carried over from your last training photo. " : `Read in ${p.ms} ms. `) +
+      (unsure.length ? `Please check the highlighted value${unsure.length > 1 ? "s" : ""}.` : "Check it matches the screen.");
   } else $("read-status").textContent = canvas ? "Type the values shown on the screen." : "Enter the reading.";
   updateWarnings();
   show("confirm");
-  if (!p && !isEdit) $("in-sys").focus();
+  if (!p && !isEdit && !carried) $("in-sys").focus();
 }
 
 async function openEdit(id) {
@@ -253,17 +285,22 @@ async function openEdit(id) {
   openConfirm(r, canvas);
 }
 
+const num = (id) => ($(id).value === "" ? null : parseInt($(id).value, 10));
 function formValues() {
-  const num = (id) => ($(id).value === "" ? null : parseInt($(id).value, 10));
   return { sys: num("in-sys"), dia: num("in-dia"), pulse: num("in-pulse") };
+}
+function priorValues() {
+  return { sys: num("in-prior_sys"), dia: num("in-prior_dia"), pulse: num("in-prior_pulse") };
 }
 
 function updateWarnings() {
-  $("form-warning").textContent = sanityWarnings(formValues()).map((s) => `⚠ ${s}`).join(" · ");
+  const w = sanityWarnings(formValues());
+  if (state.draft?.training) w.push(...sanityWarnings(priorValues()).map((s) => `history ${s}`));
+  $("form-warning").textContent = w.map((s) => `⚠ ${s}`).join(" · ");
 }
 
-async function save(e) {
-  e.preventDefault();
+async function save(e, next = false) {
+  e?.preventDefault();
   const v = formValues();
   const takenAt = new Date($("in-time").value).getTime();
   if (v.sys == null || v.dia == null || Number.isNaN(takenAt)) return toast("Systolic, diastolic and time are required");
@@ -274,19 +311,33 @@ async function save(e) {
     image: d.image ?? null,
     createdAt: d.createdAt ?? Date.now(),
   };
+  if (d.training) {
+    record.training = true;
+    record.prior = priorValues();
+    localStorage.setItem("bp-training-main", JSON.stringify(v));
+  }
   if (d.predicted && d.id == null) {
+    const pv = (f) => d.predicted[f]?.value ?? null;
     record.predicted = {
-      sys: d.predicted.sys.value, dia: d.predicted.dia.value, pulse: d.predicted.pulse.value,
+      sys: pv("sys"), dia: pv("dia"), pulse: pv("pulse"),
+      prior_sys: pv("prior_sys"), prior_dia: pv("prior_dia"), prior_pulse: pv("prior_pulse"),
       modelTrainedAt: state.model?.meta?.trained_at ?? null,
     };
-    record.modelCorrect = record.predicted.sys === v.sys && record.predicted.dia === v.dia && record.predicted.pulse === v.pulse;
+    record.modelCorrect = MAIN.every((f) => record.predicted[f] === v[f]);
   }
   await putReading(record);
-  state.selectedDay = dayKey(new Date(takenAt));
-  state.month = startOfMonth(new Date(takenAt));
+  if (!record.training) {
+    state.selectedDay = dayKey(new Date(takenAt));
+    state.month = startOfMonth(new Date(takenAt));
+  }
   await refresh();
+  if (next) {
+    toast("Saved. Next photo");
+    return openCamera();
+  }
   show("log");
-  toast(record.modelCorrect === false ? "Saved. Your correction will help train the model." : "Saved");
+  toast(record.training ? "Training photo saved"
+    : record.modelCorrect === false ? "Saved. Your correction will help train the model." : "Saved");
 }
 
 async function remove() {
@@ -302,12 +353,15 @@ async function remove() {
 async function openSettings() {
   const r = state.readings;
   const withPhoto = r.filter((x) => x.image);
+  const sessions = withPhoto.filter((x) => x.training).length;
   const predicted = r.filter((x) => x.predicted);
   const correct = predicted.filter((x) => x.modelCorrect).length;
   $("training-info").textContent =
-    `${withPhoto.length} photo${withPhoto.length === 1 ? "" : "s"} with confirmed values. ` +
-    (predicted.length ? `The model read ${correct} of ${predicted.length} correctly. ` : "") +
+    `${withPhoto.length} photo${withPhoto.length === 1 ? "" : "s"} with confirmed values` +
+    (sessions ? ` (${sessions} from training sessions)` : "") + ". " +
+    (predicted.length ? `The model read the main reading right on ${correct} of ${predicted.length}. ` : "") +
     "Export them to retrain the digit model on your computer.";
+  $("btn-delete-train").disabled = !sessions;
   const m = state.model?.meta;
   $("model-info").textContent = !state.model
     ? "Not loaded. Readings must be typed in."
@@ -320,7 +374,7 @@ async function openSettings() {
     storage = `${(est.usage / 1e6).toFixed(1)} MB used. ` +
       (persisted ? "Storage is persistent." : "Storage is not marked persistent: the browser may clear it if space runs low. Install the app to the home screen to protect it.");
   }
-  $("storage-info").textContent = `${r.length} readings. ${storage}`;
+  $("storage-info").textContent = `${state.log.length} readings in your log. ${storage}`;
   show("settings");
 }
 
@@ -331,7 +385,7 @@ function csvCell(v) {
 
 async function exportCsv() {
   const rows = [["date", "time", "systolic", "diastolic", "pulse", "note", "source"]];
-  for (const r of state.readings) {
+  for (const r of state.log) {
     const d = new Date(r.takenAt);
     rows.push([dayKey(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`, r.sys, r.dia, r.pulse, r.note, r.image ? "photo" : "manual"]);
   }
@@ -340,19 +394,32 @@ async function exportCsv() {
 }
 
 async function exportTraining() {
-  const rs = state.readings.filter((r) => r.image && r.pulse != null);
-  if (!rs.length) return toast("No photos with all three values yet");
+  const rs = state.readings.filter((r) => r.image);
+  if (!rs.length) return toast("No photos yet");
   const files = [];
-  const lines = ["file,taken_at,sys,dia,pulse,predicted_sys,predicted_dia,predicted_pulse"];
+  const cols = ["file", "corners", ...MAIN, ...PRIOR, "taken_at", "training",
+    ...[...MAIN, ...PRIOR].map((f) => `predicted_${f}`)];
+  const lines = [cols.join(",")];
   for (const r of rs) {
     const name = `images/${r.createdAt}-${r.id}.jpg`;
     files.push({ name, data: new Uint8Array(await r.image.arrayBuffer()) });
     const p = r.predicted || {};
-    lines.push([name, new Date(r.takenAt).toISOString(), r.sys, r.dia, r.pulse, p.sys, p.dia, p.pulse].map(csvCell).join(","));
+    const pr = r.prior || {};
+    lines.push([name, "", r.sys, r.dia, r.pulse, pr.sys, pr.dia, pr.pulse, new Date(r.takenAt).toISOString(),
+      r.training ? 1 : 0, ...[...MAIN, ...PRIOR].map((f) => p[f])].map(csvCell).join(","));
   }
   files.push({ name: "labels.csv", data: new TextEncoder().encode(lines.join("\n") + "\n") });
   files.push({ name: "layout.json", data: new TextEncoder().encode(JSON.stringify(state.layout, null, 2)) });
   await shareOrDownload(makeZip(files), `bp-training-${dayKey(new Date())}.zip`);
+}
+
+async function deleteTrainingPhotos() {
+  const rs = state.readings.filter((r) => r.training);
+  if (!rs.length || !confirm(`Delete ${rs.length} training-session photos? Export them first if you haven't.`)) return;
+  for (const r of rs) await deleteReading(r.id);
+  await refresh();
+  openSettings();
+  toast("Training photos deleted");
 }
 
 // ---------- init ----------
@@ -364,8 +431,15 @@ async function init() {
   $("btn-retake").onclick = openCamera;
   $("btn-confirm-back").onclick = () => show("log");
   $("btn-delete").onclick = remove;
-  $("reading-form").onsubmit = save;
-  ["in-sys", "in-dia", "in-pulse"].forEach((id) => $(id).addEventListener("input", (e) => {
+  $("reading-form").onsubmit = (e) => save(e);
+  $("btn-save-next").onclick = () => {
+    if ($("reading-form").reportValidity()) save(null, true);
+  };
+  $("training-toggle").onchange = (e) => setTraining(e.target.checked);
+  $("btn-training-off").onclick = () => setTraining(false);
+  $("btn-delete-train").onclick = deleteTrainingPhotos;
+  setTraining(state.training);
+  [...MAIN, ...PRIOR].map((f) => `in-${f}`).forEach((id) => $(id).addEventListener("input", (e) => {
     e.target.classList.remove("unsure");
     updateWarnings();
   }));
@@ -377,7 +451,7 @@ async function init() {
   $("btn-next").onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() + 1, 1); renderCalendar(); };
   window.addEventListener("resize", () => {
     if ($("view-camera").classList.contains("active") && state.layout) {
-      state.guideRect = layoutGuide($("view-camera"), $("guide"), $("guide-slots"), state.layout);
+      state.guideRect = layoutGuide($("view-camera"), $("guide"), $("guide-slots"), activeLayout());
     }
   });
 

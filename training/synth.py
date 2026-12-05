@@ -45,6 +45,8 @@ def _digit_polys(segs, x, y, w, h, t, gap, slant):
 
 
 def _segs_for(d, rng):
+    if d == 7:  # Omron draws 7 with the top-left segment
+        return "abcf" if rng.random() < 0.8 else "abc"
     if d in VARIANTS and rng.random() < 0.25:
         return rng.choice(VARIANTS[d])
     return SEGMENTS[d]
@@ -82,6 +84,18 @@ def render_slot(cls, rng):
         if rng.random() < 0.6:
             nd = None if rng.random() < 0.3 else int(rng.integers(0, 10))
             draw_digit(nd, x + side * pitch)
+    # Round icons ("OK" badge, heart) next to the leftmost pulse digit: rings that may be cut by the slot edge.
+    if rng.random() < (0.45 if cls == BLANK else 0.15):
+        r = rng.uniform(0.18, 0.45) * W
+        cx_ = rng.choice([rng.uniform(-0.3, 0.35), rng.uniform(0.65, 1.3)]) * W if cls != BLANK else rng.uniform(-0.2, 1.0) * W
+        cy_ = rng.uniform(0.45, 0.95) * H
+        lw = max(2, int(r * rng.uniform(0.08, 0.16)))
+        dl.ellipse([cx_ - r, cy_ - r, cx_ + r, cy_ + r], outline=255, width=lw)
+        if rng.random() < 0.6:
+            r2 = r * rng.uniform(0.7, 0.85)
+            dl.ellipse([cx_ - r2, cy_ - r2, cx_ + r2, cy_ + r2], outline=255, width=max(2, lw // 2))
+        if rng.random() < 0.5:  # "OK" letters
+            dl.text((cx_ - r * 0.5, cy_ - r * 0.35), "OK", fill=255, font_size=int(r * 0.7))
     # Stray icons / unit labels.
     if rng.random() < 0.25:
         for _ in range(int(rng.integers(1, 3))):

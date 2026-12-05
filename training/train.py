@@ -17,7 +17,7 @@ from data import find_samples, load_real
 from model import DigitNet, export_json
 from synth import make_dataset
 
-SYNTH_VERSION = 2
+SYNTH_VERSION = 3
 
 
 def synth_cached(n, seed):
@@ -40,6 +40,24 @@ def accuracy(model, x, y):
     with torch.no_grad():
         pred = model(torch.from_numpy(x[:, None])).argmax(1).numpy()
     return float((pred == y).mean()), pred
+
+
+MAIN_FIELDS = ("sys", "dia", "pulse")
+
+
+def report_real(model, x, y, g, names, samples):
+    """Per-digit accuracy, and how many photos had the main reading (sys/dia/pulse) fully right."""
+    acc, pred = accuracy(model, x, y)
+    names = np.array(names)
+    main = np.array([n.split("[")[0] in MAIN_FIELDS for n in names])
+    hist = ~main
+    photos_ok = [bool((pred[(g == k) & main] == y[(g == k) & main]).all()) for k in np.unique(g)]
+    print(f"  digits: {acc:.4f} overall | main display {np.mean(pred[main] == y[main]):.4f} ({main.sum()}) | "
+          f"history display {np.mean(pred[hist] == y[hist]) if hist.any() else float('nan'):.4f} ({hist.sum()})")
+    print(f"  main reading fully correct: {sum(photos_ok)}/{len(photos_ok)} photos")
+    for i in np.flatnonzero(pred != y)[:25]:
+        print(f"    {samples[g[i]]['path'].name} {names[i]}: expected {CLASSES[y[i]]}, got {CLASSES[pred[i]]}")
+    return {"real_val_digit_acc": round(acc, 4), "real_val_reading_acc": round(float(np.mean(photos_ok)), 4)}
 
 
 def write_parity_fixture(model):
@@ -70,9 +88,18 @@ def main():
     ap.add_argument("--synth", type=int, default=40000)
     ap.add_argument("--no-real", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--eval", action="store_true", help="only evaluate the last trained model on all real photos")
     args = ap.parse_args()
     torch.manual_seed(args.seed)
     load_layout()  # fail early if the layout is broken
+
+    if args.eval:
+        model = DigitNet()
+        model.load_state_dict(torch.load(CACHE_DIR / "digitnet.pt"))
+        samples = find_samples()
+        x, y, g, names = load_real(samples=samples)
+        report_real(model, x, y, g, names, samples)
+        return
 
     xs, ys = synth_cached(args.synth, args.seed)
     nval = len(xs) // 10
@@ -84,8 +111,8 @@ def main():
     n_val_img = len(samples) // 5 if len(samples) >= 5 else 0
     val_s = [samples[i] for i in order[:n_val_img]]
     tr_s = [samples[i] for i in order[n_val_img:]]
-    xr_tr, yr_tr, _ = load_real(augment=15, samples=tr_s, seed=args.seed) if tr_s else load_real(samples=[])
-    xr_val, yr_val, gr_val = load_real(augment=0, samples=val_s) if val_s else load_real(samples=[])
+    xr_tr, yr_tr, _, _ = load_real(augment=15, samples=tr_s, seed=args.seed) if tr_s else load_real(samples=[])
+    xr_val, yr_val, gr_val, nr_val = load_real(augment=0, samples=val_s) if val_s else load_real(samples=[])
     print(f"synthetic: {len(xs_tr)} train / {len(xs_val)} val | real photos: {len(tr_s)} train / {len(val_s)} val "
           f"({len(xr_tr)} / {len(xr_val)} digit crops)")
 
@@ -127,13 +154,8 @@ def main():
     meta = {"trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "real_photos": len(samples), "synth_val_acc": round(accuracy(model, xs_val, ys_val)[0], 4)}
     if len(xr_val):
-        acc_r, pred = accuracy(model, xr_val, yr_val)
-        per_image = [bool((pred[gr_val == g] == yr_val[gr_val == g]).all()) for g in np.unique(gr_val)]
-        meta.update(real_val_digit_acc=round(acc_r, 4), real_val_reading_acc=round(float(np.mean(per_image)), 4))
-        print(f"real held-out photos: {np.sum(per_image)}/{len(per_image)} read perfectly")
-        wrong = np.flatnonzero(pred != yr_val)
-        for i in wrong[:20]:
-            print(f"  photo {val_s[gr_val[i]][0].name}: expected {CLASSES[yr_val[i]]}, got {CLASSES[pred[i]]}")
+        print("held-out real photos:")
+        meta.update(report_real(model, xr_val, yr_val, gr_val, nr_val, val_s))
     export_json(model, WEIGHTS_PATH, meta)
     torch.save(model.state_dict(), CACHE_DIR / "digitnet.pt")
     write_parity_fixture(model)

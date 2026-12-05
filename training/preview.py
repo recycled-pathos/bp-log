@@ -28,7 +28,7 @@ if __name__ == "__main__":
         x, y = make_dataset(96, seed=int(np.random.default_rng().integers(1e6)))
     else:
         from data import load_real
-        x, y, _ = load_real(augment=0)
+        x, y, _, _ = load_real(augment=0)
         x, y = x[:160], y[:160]
     sheet(x, y).save(out)
     print("wrote", out, len(x), "samples")
