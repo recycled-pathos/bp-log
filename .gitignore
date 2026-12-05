@@ -1,0 +1,11 @@
+# Personal data: photos of the monitor and exported training sets (contain your readings)
+photos/
+training/data/
+*.zip
+
+# Local environment and generated files
+training/.venv/
+training/.cache/
+__pycache__/
+*.pyc
+preview_*.png

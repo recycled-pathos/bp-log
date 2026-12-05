@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f5c5c">
+  <title>BP Log</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Log: summary, calendar, day list -->
+  <section id="view-log" class="view active">
+    <header class="bar">
+      <h1>BP Log</h1>
+      <button id="btn-settings" class="icon-btn" aria-label="Settings">⚙︎</button>
+    </header>
+    <main class="scroll">
+      <div id="summary" class="summary"></div>
+      <div class="month-nav">
+        <button id="btn-prev" class="icon-btn" aria-label="Previous month">‹</button>
+        <h2 id="month-title"></h2>
+        <button id="btn-next" class="icon-btn" aria-label="Next month">›</button>
+      </div>
+      <div id="calendar" class="calendar"></div>
+      <h3 id="day-title" class="day-title"></h3>
+      <ul id="day-list" class="day-list"></ul>
+    </main>
+    <button id="btn-capture" class="fab">＋ New reading</button>
+  </section>
+
+  <!-- Camera with guide frame -->
+  <section id="view-camera" class="view camera">
+    <video id="video" playsinline muted></video>
+    <div id="guide" class="guide"><div id="guide-slots"></div></div>
+    <p id="camera-hint" class="camera-hint">Fit the monitor's screen inside the frame</p>
+    <div class="camera-controls">
+      <button id="btn-cam-cancel" class="pill">Cancel</button>
+      <button id="btn-shutter" class="shutter" aria-label="Take photo"></button>
+      <button id="btn-manual" class="pill">Type it</button>
+    </div>
+  </section>
+
+  <!-- Confirm / edit -->
+  <section id="view-confirm" class="view">
+    <header class="bar">
+      <button id="btn-confirm-back" class="icon-btn" aria-label="Back">‹</button>
+      <h1 id="confirm-title">Check reading</h1>
+      <span></span>
+    </header>
+    <main class="scroll pad">
+      <canvas id="crop-canvas" class="crop-canvas" hidden></canvas>
+      <p id="read-status" class="read-status"></p>
+      <form id="reading-form" class="reading-form" autocomplete="off">
+        <label>Systolic <span class="unit">mmHg</span>
+          <input id="in-sys" type="number" inputmode="numeric" min="40" max="300" required></label>
+        <label>Diastolic <span class="unit">mmHg</span>
+          <input id="in-dia" type="number" inputmode="numeric" min="20" max="200" required></label>
+        <label>Pulse <span class="unit">/min</span>
+          <input id="in-pulse" type="number" inputmode="numeric" min="20" max="250"></label>
+        <label class="wide">Time
+          <input id="in-time" type="datetime-local" required></label>
+        <label class="wide">Note
+          <input id="in-note" type="text" placeholder="e.g. left arm, after coffee"></label>
+        <p id="form-warning" class="warning"></p>
+        <div class="form-actions">
+          <button type="button" id="btn-retake" class="pill">Retake</button>
+          <button type="button" id="btn-delete" class="pill danger" hidden>Delete</button>
+          <button type="submit" class="pill primary">Save</button>
+        </div>
+      </form>
+    </main>
+  </section>
+
+  <!-- Settings / export -->
+  <section id="view-settings" class="view">
+    <header class="bar">
+      <button id="btn-settings-back" class="icon-btn" aria-label="Back">‹</button>
+      <h1>Data</h1>
+      <span></span>
+    </header>
+    <main class="scroll pad">
+      <div class="card">
+        <h3>Export</h3>
+        <p class="muted">Your readings exist only on this phone. Export now and then as a backup.</p>
+        <button id="btn-export-csv" class="pill primary">Export readings (CSV)</button>
+      </div>
+      <div class="card">
+        <h3>Training data</h3>
+        <p id="training-info" class="muted"></p>
+        <button id="btn-export-train" class="pill">Export photos + labels (.zip)</button>
+      </div>
+      <div class="card">
+        <h3>Digit model</h3>
+        <p id="model-info" class="muted"></p>
+      </div>
+      <div class="card">
+        <h3>Storage</h3>
+        <p id="storage-info" class="muted"></p>
+      </div>
+    </main>
+  </section>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

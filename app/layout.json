@@ -1,0 +1,12 @@
+{
+  "_comment": "Shared by the app and the training scripts. All rects are [x, y, w, h] as fractions of the cropped display. PLACEHOLDER positions: to be set from real photos of the Omron X7 Smart display.",
+  "version": 1,
+  "device": "Omron X7 Smart (HEM-7361T)",
+  "display": { "aspect": 1.0, "width": 480 },
+  "slot_size": [32, 48],
+  "fields": {
+    "sys":   { "slots": [[0.30, 0.06, 0.17, 0.32], [0.48, 0.06, 0.17, 0.32], [0.66, 0.06, 0.17, 0.32]] },
+    "dia":   { "slots": [[0.30, 0.42, 0.17, 0.32], [0.48, 0.42, 0.17, 0.32], [0.66, 0.42, 0.17, 0.32]] },
+    "pulse": { "slots": [[0.60, 0.78, 0.10, 0.18], [0.71, 0.78, 0.10, 0.18], [0.82, 0.78, 0.10, 0.18]] }
+  }
+}

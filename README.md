@@ -1,0 +1,48 @@
+# BP Log
+
+Photograph the screen of an Omron X7 Smart blood pressure monitor and the app logs systolic, diastolic and pulse.
+All data stays on the phone, in the browser's IndexedDB.
+
+## How it works
+
+1. **Camera + guide frame** (`app/js/camera.js`). You line the monitor's screen up with the frame. The app crops it to a fixed size.
+2. **Digit slots** (`app/layout.json`). Each digit sits at a fixed position on the screen, so the crop is cut into 9 slots (3 each for SYS, DIA and pulse).
+3. **Digit model** (`app/js/cnn.js`). A ~28k-parameter CNN classifies each slot as `0`–`9` or blank. It runs in plain JS, needs no library and takes a few ms per photo.
+4. **Confirm.** You check the values and fix any digit the model was unsure about, which is highlighted. Every confirmed photo becomes labelled training data.
+
+## Project layout
+
+```
+app/                 the installable web app (static files, no build step)
+  layout.json        display aspect + digit slot positions, shared with training
+  model/weights.json the trained model (written by training/train.py)
+training/
+  synth.py           synthetic 7-segment digit generator
+  data.py            loads real photos exported from the app
+  train.py           trains, evaluates, exports app/model/weights.json
+  parity_test.mjs    checks the JS preprocessing + model match Python exactly
+  preview.py         contact sheet of model inputs, for eyeballing
+```
+
+## Retraining with your own photos
+
+1. In the app, open ⚙︎ → **Export photos + labels (.zip)**.
+2. Unzip it into `training/data/` (one folder per export is fine, duplicates are skipped).
+3. Run:
+   ```
+   cd training
+   .venv\Scripts\python train.py
+   node parity_test.mjs
+   ```
+4. Redeploy the `app/` folder. The new `model/weights.json` is picked up on the next launch.
+
+`train.py` holds back 20% of your photos and reports how many it reads perfectly.
+
+**Tip:** the monitor's memory button recalls past readings, so one sitting can give many differently-numbered photos.
+Vary the lighting and angle.
+
+## Running it
+
+- **On this PC:** `python -m http.server 8000 -d app`, then open http://localhost:8000 (uses the webcam).
+- **On a phone:** the camera only works over HTTPS. Host the `app/` folder on any static HTTPS host
+  (e.g. GitHub Pages), open it in Chrome (or Safari on iPhone), then "Add to Home screen".
