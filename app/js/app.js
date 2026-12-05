@@ -1,5 +1,5 @@
 import { allReadings, deleteReading, getReading, putReading } from "./db.js";
-import { captureCrop, layoutGuide, startCamera, stopCamera } from "./camera.js";
+import { findScreen, loadFinder, rectify } from "./finder.js";
 import { loadModel } from "./cnn.js";
 import { readDisplay, sanityWarnings, UNSURE } from "./reader.js";
 import { makeZip } from "./zip.js";
@@ -11,7 +11,7 @@ const state = {
   readings: [],
   month: startOfMonth(new Date()),
   selectedDay: dayKey(new Date()),
-  guideRect: null,
+  finder: null,
   draft: null, // reading being confirmed/edited
   log: [], // readings excluding training-session photos
   training: localStorage.getItem("bp-training") === "1",
@@ -166,44 +166,86 @@ function renderDay() {
   }
 }
 
-// ---------- camera ----------
-async function openCamera() {
+// ---------- photo -> screen -> digits ----------
+function openCamera() {
   if (!state.layout) return openConfirm({ takenAt: Date.now() });
-  show("camera");
-  const video = $("video");
+  const input = $("photo-input");
+  input.value = "";
+  input.click();
+}
+
+function busy(text) {
+  $("busy").hidden = !text;
+  if (text) $("busy-text").textContent = text;
+}
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+const toBlob = (canvas, q) => new Promise((res) => canvas.toBlob(res, "image/jpeg", q));
+
+async function onPhoto(file) {
+  if (!file) return;
+  busy("Finding the screen…");
+  await nextFrame();
   try {
-    await startCamera(video);
-    state.guideRect = layoutGuide($("view-camera"), $("guide"), $("guide-slots"), activeLayout());
-    $("camera-hint").textContent = !state.model
-      ? "Fit the screen in the frame (digit model not loaded: you'll type the values)"
-      : state.training
-        ? "Training: fit the screen's edges to the frame"
-        : "Fit the screen's edges to the frame, digits in the boxes";
+    const t0 = performance.now();
+    const bitmap = await createImageBitmap(file); // applies the photo's EXIF rotation
+    // Work on (and keep) a 1280px copy: enough detail, and it is what retraining uses.
+    const sc = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const photo = document.createElement("canvas");
+    photo.width = Math.round(bitmap.width * sc);
+    photo.height = Math.round(bitmap.height * sc);
+    const pctx = photo.getContext("2d");
+    pctx.imageSmoothingQuality = "high";
+    pctx.drawImage(bitmap, 0, 0, photo.width, photo.height);
+    bitmap.close?.();
+
+    const found = state.finder ? findScreen(state.finder, photo, state.layout.display.aspect) : null;
+    let canvas = null, image = null, predicted = null;
+    if (found?.ok) {
+      busy("Reading the digits…");
+      await nextFrame();
+      const { width } = state.layout.display;
+      const height = Math.round(width / state.layout.display.aspect);
+      const crop = rectify(photo, found.corners, width, height);
+      canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d").putImageData(crop, 0, 0);
+      image = await toBlob(canvas, 0.92);
+      if (state.model) {
+        predicted = readDisplay(crop, activeLayout(), state.model);
+        predicted.ms = Math.round(performance.now() - t0);
+      }
+    }
+    const photoBlob = await toBlob(photo, 0.88);
+    busy(null);
+    if (!found?.ok) toast(state.finder ? `Couldn't find the screen (${found.reason}). Retake, or type the values.` : "Screen finder not loaded: type the values.");
+    openConfirm({
+      takenAt: file.lastModified || Date.now(), image, photo: photoBlob, corners: found?.ok ? found.corners : null,
+      predicted, createdAt: Date.now(), training: state.training || undefined,
+    }, canvas, photo);
   } catch (e) {
-    stopCamera(video);
-    toast(`Camera unavailable: ${e.message}`);
-    openConfirm({ takenAt: Date.now() });
+    busy(null);
+    toast(`Couldn't read the photo: ${e.message}`);
   }
 }
 
-async function capture() {
-  const video = $("video");
-  if (!video.videoWidth) return;
-  const { width } = state.layout.display;
-  const height = Math.round(width / state.layout.display.aspect);
-  const canvas = captureCrop(video, state.guideRect, width, height);
-  stopCamera(video);
-  const image = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.92));
-
-  let predicted = null;
-  if (state.model) {
-    const data = canvas.getContext("2d").getImageData(0, 0, width, height);
-    const t = performance.now();
-    predicted = readDisplay(data, activeLayout(), state.model);
-    predicted.ms = Math.round(performance.now() - t);
+/** Show the whole photo with the detected screen outline (to check what the finder did). */
+function drawPhoto(photo, corners) {
+  const out = $("photo-canvas");
+  const s = Math.min(1, 900 / Math.max(photo.width, photo.height));
+  out.width = Math.round(photo.width * s);
+  out.height = Math.round(photo.height * s);
+  const ctx = out.getContext("2d");
+  ctx.drawImage(photo, 0, 0, out.width, out.height);
+  if (corners) {
+    ctx.strokeStyle = "#2fbf71";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    corners.forEach(([x, y], i) => (i ? ctx.lineTo(x * s, y * s) : ctx.moveTo(x * s, y * s)));
+    ctx.closePath();
+    ctx.stroke();
   }
-  const now = Date.now();
-  openConfirm({ takenAt: now, image, predicted, createdAt: now, training: state.training || undefined }, canvas);
+  out.hidden = false;
 }
 
 // ---------- confirm / edit ----------
@@ -239,8 +281,12 @@ function lastTrainingMain() {
   try { return JSON.parse(localStorage.getItem("bp-training-main")) || null; } catch { return null; }
 }
 
-function openConfirm(draft, canvas = null) {
+function openConfirm(draft, canvas = null, photo = null) {
   state.draft = draft;
+  state.photoView = photo;
+  $("btn-show-photo").hidden = !photo;
+  $("photo-canvas").hidden = true;
+  if (photo && !canvas) drawPhoto(photo, null); // screen not found: show what was photographed
   const p = draft.predicted;
   const isEdit = draft.id != null;
   const training = !!draft.training;
@@ -282,7 +328,8 @@ function openConfirm(draft, canvas = null) {
 async function openEdit(id) {
   const r = await getReading(id);
   const canvas = r.image ? await blobToCanvas(r.image) : null;
-  openConfirm(r, canvas);
+  const photo = r.photo ? await blobToCanvas(r.photo) : null;
+  openConfirm(r, canvas, photo);
 }
 
 const num = (id) => ($(id).value === "" ? null : parseInt($(id).value, 10));
@@ -394,18 +441,21 @@ async function exportCsv() {
 }
 
 async function exportTraining() {
-  const rs = state.readings.filter((r) => r.image);
+  const rs = state.readings.filter((r) => r.image || r.photo);
   if (!rs.length) return toast("No photos yet");
   const files = [];
   const cols = ["file", "corners", ...MAIN, ...PRIOR, "taken_at", "training",
     ...[...MAIN, ...PRIOR].map((f) => `predicted_${f}`)];
   const lines = [cols.join(",")];
   for (const r of rs) {
-    const name = `images/${r.createdAt}-${r.id}.jpg`;
-    files.push({ name, data: new Uint8Array(await r.image.arrayBuffer()) });
+    // Prefer the whole photo + screen corners (retrains both models); else the straightened crop.
+    const usePhoto = r.photo && r.corners;
+    const name = `images/${r.createdAt}-${r.id}${usePhoto ? "-photo" : ""}.jpg`;
+    files.push({ name, data: new Uint8Array(await (usePhoto ? r.photo : r.image).arrayBuffer()) });
+    const corners = usePhoto ? r.corners.flat().map((v) => v.toFixed(1)).join(" ") : "";
     const p = r.predicted || {};
     const pr = r.prior || {};
-    lines.push([name, "", r.sys, r.dia, r.pulse, pr.sys, pr.dia, pr.pulse, new Date(r.takenAt).toISOString(),
+    lines.push([name, corners, r.sys, r.dia, r.pulse, pr.sys, pr.dia, pr.pulse, new Date(r.takenAt).toISOString(),
       r.training ? 1 : 0, ...[...MAIN, ...PRIOR].map((f) => p[f])].map(csvCell).join(","));
   }
   files.push({ name: "labels.csv", data: new TextEncoder().encode(lines.join("\n") + "\n") });
@@ -425,9 +475,12 @@ async function deleteTrainingPhotos() {
 // ---------- init ----------
 async function init() {
   $("btn-capture").onclick = openCamera;
-  $("btn-shutter").onclick = capture;
-  $("btn-cam-cancel").onclick = () => { stopCamera($("video")); show("log"); };
-  $("btn-manual").onclick = () => { stopCamera($("video")); openConfirm({ takenAt: Date.now() }); };
+  $("photo-input").onchange = (e) => onPhoto(e.target.files[0]);
+  $("btn-manual").onclick = () => openConfirm({ takenAt: Date.now(), training: state.training || undefined });
+  $("btn-show-photo").onclick = () => {
+    const c = $("photo-canvas");
+    if (c.hidden && state.photoView) drawPhoto(state.photoView, state.draft?.corners); else c.hidden = true;
+  };
   $("btn-retake").onclick = openCamera;
   $("btn-confirm-back").onclick = () => show("log");
   $("btn-delete").onclick = remove;
@@ -449,18 +502,12 @@ async function init() {
   $("btn-export-train").onclick = exportTraining;
   $("btn-prev").onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() - 1, 1); renderCalendar(); };
   $("btn-next").onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() + 1, 1); renderCalendar(); };
-  window.addEventListener("resize", () => {
-    if ($("view-camera").classList.contains("active") && state.layout) {
-      state.guideRect = layoutGuide($("view-camera"), $("guide"), $("guide-slots"), activeLayout());
-    }
-  });
 
-  const [layout, weights] = await Promise.all([
-    fetch("layout.json").then((r) => r.json()).catch(() => null),
-    fetch("model/weights.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
-  ]);
+  const getJson = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const [layout, weights, finder] = await Promise.all([getJson("layout.json"), getJson("model/weights.json"), getJson("model/finder.json")]);
   state.layout = layout;
   try { state.model = weights ? loadModel(weights) : null; } catch { state.model = null; }
+  try { state.finder = finder ? loadFinder(finder) : null; } catch { state.finder = null; }
 
   await refresh();
   navigator.storage?.persist?.();

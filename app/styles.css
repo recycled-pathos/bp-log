@@ -178,3 +178,23 @@ h3 { font-size: 1rem; margin: 0 0 .4rem; }
 .switch { display: flex; align-items: center; gap: .6rem; font-weight: 600; }
 .switch input { width: 1.3rem; height: 1.3rem; accent-color: var(--accent); }
 .row { display: flex; flex-wrap: wrap; gap: .6rem; }
+
+/* Native-camera flow */
+.fab-row {
+  position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 1.2rem);
+  display: flex; justify-content: center; align-items: center; gap: .7rem; pointer-events: none;
+}
+.fab-row > * { pointer-events: auto; }
+.fab-row .fab { position: static; transform: none; }
+.fab-row .pill { box-shadow: 0 4px 14px rgb(0 0 0 / .18); }
+.busy {
+  position: fixed; inset: 0; background: rgb(0 0 0 / .55); color: #fff; z-index: 10;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; font-weight: 600;
+}
+.busy[hidden] { display: none; }
+.spinner {
+  width: 3rem; height: 3rem; border-radius: 50%; border: 4px solid rgb(255 255 255 / .3); border-top-color: #fff;
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+#photo-canvas { margin-top: .6rem; }

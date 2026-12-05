@@ -5,10 +5,17 @@ All data stays on the phone, in the browser's IndexedDB.
 
 ## How it works
 
-1. **Camera + guide frame** (`app/js/camera.js`). You line the monitor's screen up with the frame. The app crops it to a fixed size.
-2. **Digit slots** (`app/layout.json`). Each digit sits at a fixed position on the screen, so the crop is cut into 9 slots (3 each for SYS, DIA and pulse).
-3. **Digit model** (`app/js/cnn.js`). A ~28k-parameter CNN classifies each slot as `0`–`9` or blank. It runs in plain JS, needs no library and takes a few ms per photo.
-4. **Confirm.** You check the values and fix any digit the model was unsure about, which is highlighted. Every confirmed photo becomes labelled training data.
+1. **Photo.** "New reading" opens the phone's own camera. Take an ordinary photo of the monitor; no lining up.
+2. **Screen finder** (`app/js/finder.js`). A small CNN predicts the 4 corners of the LCD panel. It runs twice:
+   first on the whole photo, then on a straightened, zoomed view to refine the corners.
+   The screen is then perspective-corrected into a fixed-size crop.
+3. **Digit slots** (`app/layout.json`). Each digit sits at a fixed position on the straightened screen, so the
+   crop is cut into slots (3 each for SYS, DIA and pulse, plus the small history display for training).
+4. **Digit model** (`app/js/cnn.js`). A ~28k-parameter CNN classifies each slot as `0`–`9` or blank.
+5. **Confirm.** You check the values and fix any highlighted digit. Every confirmed photo, with its screen corners,
+   becomes training data for both models.
+
+Both models run in plain JS on the phone. Nothing is uploaded.
 
 ## Project layout
 
@@ -19,7 +26,9 @@ app/                 the installable web app (static files, no build step)
 training/
   synth.py           synthetic 7-segment digit generator
   data.py            loads real photos exported from the app
-  train.py           trains, evaluates, exports app/model/weights.json
+  train.py           trains the digit model, exports app/model/weights.json
+  finder.py          screen-finder network; finder_data.py = augmentation + two-pass search
+  train_finder.py    trains the screen finder, exports app/model/finder.json
   parity_test.mjs    checks the JS preprocessing + model match Python exactly
   preview.py         contact sheet of model inputs, for eyeballing
 ```
@@ -43,7 +52,9 @@ they give the model digit variety.
    ```
    cd training
    .venv\Scripts\python train.py
+   .venv\Scripts\python train_finder.py
    node parity_test.mjs
+   node finder_parity_test.mjs
    ```
 4. Redeploy the `app/` folder. The new `model/weights.json` is picked up on the next launch.
 

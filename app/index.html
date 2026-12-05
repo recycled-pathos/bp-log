@@ -32,20 +32,15 @@
       <h3 id="day-title" class="day-title"></h3>
       <ul id="day-list" class="day-list"></ul>
     </main>
-    <button id="btn-capture" class="fab">＋ New reading</button>
-  </section>
-
-  <!-- Camera with guide frame -->
-  <section id="view-camera" class="view camera">
-    <video id="video" playsinline muted></video>
-    <div id="guide" class="guide"><div id="guide-slots"></div></div>
-    <p id="camera-hint" class="camera-hint">Fit the monitor's screen inside the frame</p>
-    <div class="camera-controls">
-      <button id="btn-cam-cancel" class="pill">Cancel</button>
-      <button id="btn-shutter" class="shutter" aria-label="Take photo"></button>
+    <div class="fab-row">
       <button id="btn-manual" class="pill">Type it</button>
+      <button id="btn-capture" class="fab">📷 New reading</button>
     </div>
   </section>
+
+  <!-- Photo input: opens the phone's own camera -->
+  <input id="photo-input" type="file" accept="image/*" capture="environment" hidden>
+  <div id="busy" class="busy" hidden><div class="spinner"></div><p id="busy-text">Reading…</p></div>
 
   <!-- Confirm / edit -->
   <section id="view-confirm" class="view">
@@ -56,6 +51,7 @@
     </header>
     <main class="scroll pad">
       <canvas id="crop-canvas" class="crop-canvas" hidden></canvas>
+      <canvas id="photo-canvas" class="crop-canvas" hidden></canvas>
       <p id="read-status" class="read-status"></p>
       <form id="reading-form" class="reading-form" autocomplete="off">
         <label>Systolic <span class="unit">mmHg</span>
@@ -77,6 +73,7 @@
         <p id="form-warning" class="warning"></p>
         <div class="form-actions">
           <button type="button" id="btn-retake" class="pill">Retake</button>
+          <button type="button" id="btn-show-photo" class="pill" hidden>Show photo</button>
           <button type="button" id="btn-delete" class="pill danger" hidden>Delete</button>
           <button type="submit" id="btn-save" class="pill primary">Save</button>
           <button type="button" id="btn-save-next" class="pill primary" hidden>Save &amp; next</button>
